@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: watermark-backend
+    env: docker
+    dockerfilePath: backend/Dockerfile
+    plan: starter # Starter plan recommended to avoid CPU timeout or OOM during inpainting
+    envVars:
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      - key: MAX_UPLOAD_SIZE
+        value: "524288000"
+      - key: ALLOWED_ORIGINS
+        value: "https://watermark-frontend.onrender.com" # Replace with actual frontend URL after deployment
+    disk:
+      name: temp-storage
+      mountPath: /tmp
+      sizeGB: 10
+    port: 8000
+
+  - type: web
+    name: watermark-frontend
+    env: docker
+    dockerfilePath: frontend/Dockerfile
+    port: 3000
+    envVars:
+      - key: VITE_API_URL
+        value: "https://watermark-backend.onrender.com" # Replace with actual backend URL after deployment

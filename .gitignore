@@ -1,0 +1,30 @@
+# Python ignores
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+env/
+venv/
+.venv/
+pip-log.txt
+pip-delete-this-directory.txt
+.ipynb_checkpoints/
+
+# Node/React ignores
+node_modules/
+dist/
+dist-ssr/
+*.local
+.eslintcache
+
+# Project specific ignores
+backend/app/models/big-lama.pt
+*.mp4
+*.jpg
+*.png
+/tmp/
+
+# OS files
+.DS_Store
+Thumbs.db
