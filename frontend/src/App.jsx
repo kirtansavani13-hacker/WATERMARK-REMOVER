@@ -115,7 +115,7 @@ export default function App() {
           setStatusLabel('Removing Gemini watermark (AI inpainting)...')
         } else if (status === 'ready') {
           setStatusLabel('Watermark successfully removed!')
-          setDownloadUrl(`${API_URL}${download_url}`)
+          setDownloadUrl(download_url.startsWith('http') ? download_url : `${API_URL}${download_url}`)
           clearInterval(pollingRef.current)
         } else if (status === 'failed') {
           setError(error || "Processing pipeline failed.")

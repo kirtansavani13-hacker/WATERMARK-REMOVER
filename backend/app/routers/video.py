@@ -48,6 +48,15 @@ async def process_video_job(job_id: str):
             job["status"] = "processing"
             job["progress"] = 5
             
+            if state.supabase_client:
+                try:
+                    state.supabase_client.table("jobs").update({
+                        "status": "processing",
+                        "progress": 5
+                    }).eq("job_id", job_id).execute()
+                except Exception as e:
+                    print(f"Supabase update error: {e}")
+            
             if state.inpainter is None:
                 raise Exception("LaMa model is not initialized on the server.")
                 
@@ -55,7 +64,16 @@ async def process_video_job(job_id: str):
             
             def progress_callback(pct):
                 # Scale frame processing progress (0-100) to overall progress (10-90)
-                job["progress"] = 10 + int(pct * 0.8)
+                progress_val = 10 + int(pct * 0.8)
+                job["progress"] = progress_val
+                if state.supabase_client:
+                    try:
+                        state.supabase_client.table("jobs").update({
+                            "status": "processing",
+                            "progress": progress_val
+                        }).eq("job_id", job_id).execute()
+                    except Exception as e:
+                        print(f"Supabase progress update error: {e}")
                 
             # Run CPU-bound image inpainting and video encoding in thread executor
             await loop.run_in_executor(
@@ -67,17 +85,55 @@ async def process_video_job(job_id: str):
                 progress_callback
             )
             
+            output_url = None
+            if state.supabase_client:
+                # Upload clean output file to Supabase storage
+                bucket_name = "videos"
+                storage_path = f"{job_id}_clean.mp4"
+                print(f"Uploading clean video to Supabase Storage for job {job_id}...")
+                with open(job["output_path"], "rb") as f:
+                    state.supabase_client.storage.from_(bucket_name).upload(
+                        file=f,
+                        path=storage_path,
+                        file_options={"content-type": "video/mp4"}
+                    )
+                output_url = state.supabase_client.storage.from_(bucket_name).get_public_url(storage_path)
+                print(f"Clean video uploaded. Public URL: {output_url}")
+            
             job["status"] = "ready"
             job["progress"] = 100
+            
+            if state.supabase_client:
+                try:
+                    state.supabase_client.table("jobs").update({
+                        "status": "ready",
+                        "progress": 100,
+                        "output_url": output_url
+                    }).eq("job_id", job_id).execute()
+                except Exception as e:
+                    print(f"Supabase status ready update error: {e}")
             
             # Delete original input video to free up storage space
             if os.path.exists(job["input_path"]):
                 os.remove(job["input_path"])
                 
+            # Clean up local output file as well if saved to cloud to preserve disk space
+            if state.supabase_client and os.path.exists(job["output_path"]):
+                os.remove(job["output_path"])
+                
     except Exception as e:
         print(f"Error processing video for job {job_id}: {e}")
         job["status"] = "failed"
         job["error"] = str(e)
+        
+        if state.supabase_client:
+            try:
+                state.supabase_client.table("jobs").update({
+                    "status": "failed",
+                    "error": str(e)
+                }).eq("job_id", job_id).execute()
+            except Exception as se:
+                print(f"Supabase failed update error: {se}")
         
         # Cleanup file resources on failure
         if os.path.exists(job["input_path"]):
@@ -145,6 +201,16 @@ async def upload_video(
         "error": None
     }
     
+    if state.supabase_client:
+        try:
+            state.supabase_client.table("jobs").insert({
+                "job_id": job_id,
+                "status": "queued",
+                "progress": 0
+            }).execute()
+        except Exception as e:
+            print(f"Failed to insert job into Supabase database: {e}")
+            
     # Spawn background task
     asyncio.create_task(process_video_job(job_id))
     
@@ -153,6 +219,26 @@ async def upload_video(
 
 @router.get("/status/{job_id}")
 async def get_status(job_id: str):
+    # Try querying Supabase first if active
+    if state.supabase_client:
+        try:
+            res = state.supabase_client.table("jobs").select("*").eq("job_id", job_id).execute()
+            if res.data:
+                db_job = res.data[0]
+                download_url = None
+                if db_job["status"] == "ready":
+                    download_url = db_job["output_url"]
+                return {
+                    "job_id": job_id,
+                    "status": db_job["status"],
+                    "progress": db_job["progress"],
+                    "download_url": download_url,
+                    "error": db_job["error"]
+                }
+        except Exception as e:
+            print(f"Failed to query job status from Supabase: {e}")
+            
+    # Fallback to local memory state
     job = state.jobs.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found.")
